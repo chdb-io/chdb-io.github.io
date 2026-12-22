@@ -49,9 +49,16 @@
         $actual = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
         if ($actual -ne $expected) { throw "The checksum of $asset is $actual, not $expected." }
 
+        # tar.exe takes its arguments in the ANSI code page, where the name of a user may not exist, so it gets no paths.
+        Push-Location -LiteralPath $temp
+        try { & $tar -xzf $asset } finally { Pop-Location }
+        if ($LASTEXITCODE -ne 0) { throw "tar.exe failed with $LASTEXITCODE." }
+
         New-Item -ItemType Directory -Force -Path $target | Out-Null
-        & $tar -xzf $archive -C $target
-        if ($LASTEXITCODE -ne 0) { throw "tar.exe failed with $LASTEXITCODE. A program that uses $target\libchdb.dll keeps it from being replaced." }
+        # The DLL first: while a program uses it, this fails and leaves the other files as they were.
+        foreach ($name in 'libchdb.dll', 'libchdb.dll.a', 'chdb.lib', 'chdb.h', 'chdb.hpp') {
+            [IO.File]::Copy((Join-Path $temp $name), (Join-Path $target $name), $true)
+        }
     } finally {
         $web.Dispose()
         Remove-Item -Recurse -Force -LiteralPath $temp
@@ -64,7 +71,7 @@
         $key.SetValue('Path', ("$($userPath.TrimEnd(';'));$target").TrimStart(';'), 'ExpandString')
         # Setting any variable tells the running programs, such as Explorer, to read the environment again.
         [Environment]::SetEnvironmentVariable('CHDB_INSTALL_NOTIFY', '1', 'User')
-        [Environment]::SetEnvironmentVariable('CHDB_INSTALL_NOTIFY', $null, 'User')
+        [Environment]::SetEnvironmentVariable('CHDB_INSTALL_NOTIFY', [NullString]::Value, 'User')
         Write-Host "Added $target to your PATH; new terminals see it."
     }
     $key.Dispose()
