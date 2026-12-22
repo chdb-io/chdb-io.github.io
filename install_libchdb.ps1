@@ -11,45 +11,50 @@
 
 & {
     $ErrorActionPreference = 'Stop'
-    $ProgressPreference = 'SilentlyContinue' # Windows PowerShell downloads much slower with the bar
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
     if ($env:PROCESSOR_ARCHITECTURE -ne 'AMD64') {
         throw "libchdb.dll is built for x86_64 only, and this is a $env:PROCESSOR_ARCHITECTURE PowerShell."
     }
-    if (-not (Get-Command tar.exe -ErrorAction SilentlyContinue)) {
-        throw 'tar.exe is needed. It comes with Windows 10 version 1803 and later.'
+    # By its full path: the GNU tar of Git for Windows and MSYS2 takes the C: of a path for a host name.
+    $tar = Join-Path ([Environment]::SystemDirectory) 'tar.exe'
+    if (-not (Test-Path -LiteralPath $tar)) {
+        throw "$tar is needed. It comes with Windows 10 version 1803 and later."
     }
 
     $asset = 'windows-x86_64-libchdb.tar.gz'
     $releases = 'https://github.com/chdb-io/chdb-core/releases'
     $base = if ($env:INSTALL_VERSION) { "$releases/download/$env:INSTALL_VERSION" } else { "$releases/latest/download" }
     $target = if ($env:CHDB_INSTALL_DIR) { $env:CHDB_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'Programs\chdb' }
+    # A full path, because it goes into the PATH.
+    $target = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($target)
 
     $temp = Join-Path ([IO.Path]::GetTempPath()) ('libchdb-' + [Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $temp | Out-Null
+    # Not Invoke-WebRequest: the one of Windows PowerShell takes the [ and ] of a path for a pattern.
+    $web = New-Object Net.WebClient
     try {
         Write-Host "Downloading $base/$asset"
         $archive = Join-Path $temp $asset
         try {
-            Invoke-WebRequest -UseBasicParsing "$base/$asset" -OutFile $archive
+            $web.DownloadFile("$base/$asset", $archive)
         } catch {
-            throw "Could not download $base/$asset ($($_.Exception.Message)). Older releases have no libchdb for Windows."
+            throw "Could not download $base/$asset ($($_.Exception.GetBaseException().Message)). Older releases have no libchdb for Windows."
         }
 
-        $sums = Join-Path $temp 'SHA256SUMS'
-        Invoke-WebRequest -UseBasicParsing "$base/SHA256SUMS" -OutFile $sums
-        $line = Get-Content $sums | Where-Object { ($_ -split '\s+', 2)[1] -eq $asset }
+        $sums = $web.DownloadString("$base/SHA256SUMS") -split '\r?\n'
+        $line = $sums | Where-Object { ($_ -split '\s+', 2)[1] -eq $asset }
         if (-not $line) { throw "SHA256SUMS of this release does not list $asset." }
         $expected = ($line -split '\s+', 2)[0]
-        $actual = (Get-FileHash $archive -Algorithm SHA256).Hash
+        $actual = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
         if ($actual -ne $expected) { throw "The checksum of $asset is $actual, not $expected." }
 
         New-Item -ItemType Directory -Force -Path $target | Out-Null
-        tar.exe -xzf $archive -C $target
+        & $tar -xzf $archive -C $target
         if ($LASTEXITCODE -ne 0) { throw "tar.exe failed with $LASTEXITCODE. A program that uses $target\libchdb.dll keeps it from being replaced." }
     } finally {
-        Remove-Item -Recurse -Force $temp
+        $web.Dispose()
+        Remove-Item -Recurse -Force -LiteralPath $temp
     }
 
     # Through the registry, because [Environment] would replace the variables in the PATH by their values.
