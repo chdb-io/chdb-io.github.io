@@ -47,6 +47,11 @@ case "$(uname -s)" in
             PLATFORM="macos-x86_64-libchdb.tar.gz"
         fi
         ;;
+    MINGW*|MSYS*|CYGWIN*)
+        echo "On Windows, install libchdb from PowerShell:"
+        echo "    irm https://raw.githubusercontent.com/chdb-io/chdb-io.github.io/main/install_libchdb.ps1 | iex"
+        exit 1
+        ;;
     *)
         echo "Unsupported platform"
         exit 1
