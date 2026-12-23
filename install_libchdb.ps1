@@ -3,7 +3,8 @@
 #   irm https://raw.githubusercontent.com/chdb-io/chdb-io.github.io/main/install_libchdb.ps1 | iex
 #
 # Environment:
-#   INSTALL_VERSION   chdb-core release to install, e.g. v26.12.1 (default: the latest release)
+#   INSTALL_VERSION   chdb-core release to install, e.g. v26.12.1 or v26.12.1-rc.1 (default: the latest
+#                     release, or the newest release candidate if that one has no libchdb for Windows)
 #   CHDB_INSTALL_DIR  where to install it (default: %LOCALAPPDATA%\Programs\chdb)
 #
 # The directory is added to the user's PATH, where Windows looks for DLLs. No administrator rights
@@ -34,12 +35,23 @@
     # Not Invoke-WebRequest: the one of Windows PowerShell takes the [ and ] of a path for a pattern.
     $web = New-Object Net.WebClient
     try {
-        Write-Host "Downloading $base/$asset"
         $archive = Join-Path $temp $asset
         try {
+            Write-Host "Downloading $base/$asset"
             $web.DownloadFile("$base/$asset", $archive)
         } catch {
-            throw "Could not download $base/$asset ($($_.Exception.GetBaseException().Message)). Older releases have no libchdb for Windows."
+            $problem = "Could not download $base/$asset ($($_.Exception.GetBaseException().Message)). Older releases have no libchdb for Windows."
+            if ($env:INSTALL_VERSION -or $problem -notmatch '\(404\)') { throw $problem }
+            try {
+                $candidates = Invoke-RestMethod 'https://api.github.com/repos/chdb-io/chdb-core/releases?per_page=30'
+            } catch {
+                throw $problem
+            }
+            $candidate = $candidates | Where-Object { $_.tag_name -like 'v*-rc.*' -and $_.assets.name -contains $asset } | Select-Object -First 1
+            if (-not $candidate) { throw $problem }
+            $base = "$releases/download/$($candidate.tag_name)"
+            Write-Host "The latest release has no libchdb for Windows. Downloading $base/$asset"
+            $web.DownloadFile("$base/$asset", $archive)
         }
 
         $sums = $web.DownloadString("$base/SHA256SUMS") -split '\r?\n'
