@@ -12,6 +12,8 @@
 
 & {
     $ErrorActionPreference = 'Stop'
+    # The session that runs this can have it on. Like the line above, this only counts in here.
+    Set-StrictMode -Off
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
     if ($env:PROCESSOR_ARCHITECTURE -ne 'AMD64') {
